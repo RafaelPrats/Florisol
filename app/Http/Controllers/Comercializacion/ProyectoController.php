@@ -77,6 +77,7 @@ class ProyectoController extends Controller
     public function add_proyecto(Request $request)
     {
         $finca = getFincaActiva();
+        $empresaActiva = getConfiguracionEmpresa($finca);
         $segmentos = DB::table('detalle_cliente as dc')
             ->join('cliente as c', 'c.id_cliente', '=', 'dc.id_cliente')
             ->select('dc.segmento')->distinct()
@@ -87,6 +88,7 @@ class ProyectoController extends Controller
         return view('adminlte.gestion.comercializacion.proyectos.forms.add_proyecto', [
             'segmentos' => $segmentos,
             'datos_exportacion' => $datos_exportacion,
+            'mostrar_grabar_y_despachar' => strtoupper(trim($empresaActiva->nombre)) != 'FLORISOL',
         ]);
     }
 
@@ -401,20 +403,9 @@ class ProyectoController extends Controller
             $finca
         )->onQueue('store_proyecto')->onConnection('database');*/
 
-            if ($finca == 2) {
-                // GENERAR ENLACES PARA LA CONFIRMACION a las FINCAS PROVEEDORAS
-                $fincas = FincaProveedor::where('estado', 1)
-                    ->get();
-                foreach ($fincas as $f) {
-                    $enlace = url('confirmar_proyecto') . '/?p=' . $proyecto->id_proyecto . '&f=' . $f->id_finca_proveedor;
-                    $telefonos = explode('|', $f->telefonos);
-
-                    foreach ($telefonos as $telefono) {
-                        // enviar notificación WhatsApp
-                        //dump('enlace: ' . $enlace . ' a: ' . $telefono);
-                    }
-                }
-            }
+            $notificaciones = $finca == 2
+                ? $this->notificacionesWhatsappPedido($proyecto)
+                : [];
 
             $success = true;
             DB::commit();
@@ -430,7 +421,53 @@ class ProyectoController extends Controller
         return [
             'success' => $success,
             'mensaje' => $msg,
+            'notificar_fincas' => isset($finca) && $finca == 2,
+            'notificaciones' => isset($notificaciones) ? $notificaciones : [],
         ];
+    }
+
+    private function notificacionesWhatsappPedido($proyecto)
+    {
+        $urlBase = url('confirmar_proyecto') . '/';
+        $notificaciones = [];
+        $fincas = FincaProveedor::where('estado', 1)->orderBy('nombre')->get();
+
+        foreach ($fincas as $finca) {
+            $enlaceFinca = $urlBase . '?' . http_build_query([
+                'p' => $proyecto->id_proyecto,
+                'f' => $finca->id_finca_proveedor,
+            ]);
+            foreach (explode('|', $finca->telefonos) as $telefono) {
+                $telefono = $this->telefonoWhatsapp($telefono);
+                if ($telefono == '') {
+                    continue;
+                }
+
+                $mensaje = 'Nuevo pedido #' . $proyecto->id_proyecto .
+                    "\nFecha de entrega: " . $proyecto->fecha .
+                    "\n\nRevise y confirme el pedido aquí:\n" . $enlaceFinca;
+                $notificaciones[] = [
+                    'finca' => $finca->nombre,
+                    'telefono' => '+' . $telefono,
+                    'url' => 'https://wa.me/' . $telefono . '?text=' . rawurlencode($mensaje),
+                ];
+            }
+        }
+
+        return $notificaciones;
+    }
+
+    private function telefonoWhatsapp($telefono)
+    {
+        $telefono = preg_replace('/\D/', '', trim($telefono));
+        if (strlen($telefono) == 10 && substr($telefono, 0, 2) == '09') {
+            return '593' . substr($telefono, 1);
+        }
+        if (strlen($telefono) == 12 && substr($telefono, 0, 4) == '5939') {
+            return $telefono;
+        }
+
+        return '';
     }
 
     private function despachar_ramos_solidos($det_caja, $variedad, $proyecto)
@@ -1566,23 +1603,19 @@ class ProyectoController extends Controller
             DB::beginTransaction();
             $finca = getFincaActiva();
             $proyecto = Proyecto::find($request->id);
-            if ($finca == 2) {
-                // GENERAR ENLACES PARA LA CONFIRMACION a las FINCAS PROVEEDORAS
-                $fincas = FincaProveedor::where('estado', 1)
-                    ->get();
-                foreach ($fincas as $f) {
-                    $enlace = url('confirmar_proyecto') . '/?p=' . $proyecto->id_proyecto . '&f=' . $f->id_finca_proveedor;
-                    $telefonos = explode('|', $f->telefonos);
-
-                    foreach ($telefonos as $telefono) {
-                        // enviar notificación WhatsApp
-                        dump('enviar enlace: ' . $enlace . ' a: ' . $f->nombre . ' por ' . $telefono);
-                    }
-                }
+            if ($finca != 2 || !$proyecto || $proyecto->id_empresa != $finca) {
+                DB::rollBack();
+                return [
+                    'success' => false,
+                    'mensaje' => 'No se encontró el pedido o no tiene permiso para notificarlo.',
+                ];
             }
 
+            $notificaciones = $this->notificacionesWhatsappPedido($proyecto);
             $success = true;
-            $msg = 'Se ha <b>NOTIFICADO</b> a las fincas correctamente';
+            $msg = count($notificaciones) > 0
+                ? 'Se prepararon ' . count($notificaciones) . ' enlace(s) para enviar manualmente por WhatsApp.'
+                : 'No hay teléfonos válidos registrados para las fincas proveedoras activas.';
             DB::commit();
         } catch (\Exception $e) {
             DB::rollBack();
@@ -1596,6 +1629,7 @@ class ProyectoController extends Controller
         return [
             'success' => $success,
             'mensaje' => $msg,
+            'notificaciones' => isset($notificaciones) ? $notificaciones : [],
         ];
     }
 

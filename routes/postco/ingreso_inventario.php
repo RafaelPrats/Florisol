@@ -5,6 +5,7 @@ Route::get('ingreso_inventario/listar_reporte', 'Postco\InventarioRecepcionContr
 Route::get('ingreso_inventario/documentos_api_pendientes', 'Postco\InventarioRecepcionController@modal_documentos_api_pendientes');
 Route::get('ingreso_inventario/listar_documentos_api_pendientes', 'Postco\InventarioRecepcionController@listar_documentos_api_pendientes');
 Route::post('ingreso_inventario/eliminar_documento_api_pendiente', 'Postco\InventarioRecepcionController@eliminar_documento_api_pendiente');
+Route::post('ingreso_inventario/eliminar_documentos_api_pendientes', 'Postco\InventarioRecepcionController@eliminar_documentos_api_pendientes');
 Route::get('ingreso_inventario/modal_add', 'Postco\InventarioRecepcionController@modal_add');
 Route::post('ingreso_inventario/store_inventario', 'Postco\InventarioRecepcionController@store_inventario');
 Route::post('ingreso_inventario/recibir_pendientes', 'Postco\InventarioRecepcionController@recibir_pendientes');

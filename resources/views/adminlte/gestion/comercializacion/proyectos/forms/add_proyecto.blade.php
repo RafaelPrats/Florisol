@@ -127,9 +127,11 @@
                 <i class="fa fa-fw fa-refresh"></i> Reiniciar
                 <span class="badge bg-yura_dark" id="span_total_monto_pedido">$0</span>
             </button>
-            <button type="button" class="btn btn-yura_warning" onclick="store_proyecto(1)">
-                <i class="fa fa-fw fa-gift"></i> Grabar y despachar
-            </button>
+            @if ($mostrar_grabar_y_despachar)
+                <button type="button" class="btn btn-yura_warning" onclick="store_proyecto(1)">
+                    <i class="fa fa-fw fa-gift"></i> Grabar y despachar
+                </button>
+            @endif
         </div>
     </div>
 </div>
@@ -487,6 +489,11 @@
                                     mini_alerta('success', retorno.mensaje, 5000);
                                     listar_reporte();
                                     cerrar_modals();
+                                    if (retorno.notificar_fincas) {
+                                        setTimeout(function() {
+                                            mostrar_notificaciones_whatsapp(retorno.notificaciones);
+                                        }, 300);
+                                    }
                                     //add_proyecto();
                                 } else {
                                     modal.close();

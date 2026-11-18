@@ -200,6 +200,50 @@ class InventarioRecepcionController extends Controller
         }
     }
 
+    public function eliminar_documentos_api_pendientes(Request $request)
+    {
+        $idsApi = $request->input('ids_api_store_cajas');
+        if (!is_array($idsApi) || count($idsApi) == 0) {
+            return response()->json([
+                'success' => false,
+                'mensaje' => 'Seleccione al menos un documento para eliminar.',
+            ], 422);
+        }
+
+        $idsValidados = [];
+        foreach ($idsApi as $idApi) {
+            $idApi = filter_var($idApi, FILTER_VALIDATE_INT);
+            if ($idApi === false || $idApi < 1) {
+                return response()->json([
+                    'success' => false,
+                    'mensaje' => 'La selección contiene un documento no válido.',
+                ], 422);
+            }
+            $idsValidados[] = $idApi;
+        }
+        $idsValidados = array_values(array_unique($idsValidados));
+
+        $eliminados = 0;
+        $errores = [];
+        foreach ($idsValidados as $idApi) {
+            $respuesta = $this->eliminar_documento_api_pendiente(
+                new Request(['id_api_store_cajas' => $idApi])
+            );
+            $resultado = $respuesta->getData(true);
+            if ($respuesta->getStatusCode() >= 200 && $respuesta->getStatusCode() < 300 && $resultado['success']) {
+                $eliminados++;
+            } else {
+                $errores[] = '#' . $idApi . ': ' . $resultado['mensaje'];
+            }
+        }
+
+        return response()->json([
+            'success' => $eliminados > 0,
+            'mensaje' => $eliminados . ' de ' . count($idsValidados) . ' documento(s) procesado(s).' .
+                (count($errores) > 0 ? ' No se pudieron eliminar: ' . implode(' ', $errores) : ''),
+        ]);
+    }
+
     private function claveDetalleApi($idApi, $idEmpresa, $idVariedad, $tallosXRamo = null, $longitud = null)
     {
         return serialize([

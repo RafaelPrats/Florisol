@@ -253,8 +253,14 @@
     }
 
     .proyectos-listado-table {
-        border-collapse: separate;
+        border-collapse: collapse;
         border-spacing: 0;
+    }
+
+    .proyectos-listado-table.table-bordered > thead > tr > th,
+    .proyectos-listado-table.table-bordered > tbody > tr > th,
+    .proyectos-listado-table.table-bordered > tbody > tr > td {
+        border: 1px solid #9d9d9d;
     }
 
     .proyectos-listado-header th {
@@ -639,6 +645,94 @@
 
 <script>
     (function() {
+        var $activeMenu = null;
+        var $activeTrigger = null;
+
+        function posicionarMenu() {
+            if (!$activeMenu || !$activeTrigger) {
+                return;
+            }
+
+            var rect = $activeTrigger[0].getBoundingClientRect();
+            var ancho = $activeMenu.outerWidth();
+            var alto = $activeMenu.outerHeight();
+            var izquierda = Math.max(8, Math.min(rect.right - ancho, window.innerWidth - ancho - 8));
+            var arriba = rect.bottom;
+            if (arriba + alto > window.innerHeight) {
+                arriba = rect.top - alto >= 8
+                    ? rect.top - alto
+                    : Math.max(8, window.innerHeight - alto - 8);
+            }
+
+            $activeMenu.css({
+                left: izquierda,
+                top: arriba
+            });
+        }
+
+        $(document)
+            .off('shown.bs.dropdown', '.proyectos-listado-scroll .input-group-btn')
+            .on('shown.bs.dropdown', '.proyectos-listado-scroll .input-group-btn', function() {
+                var $dropdown = $(this);
+                var $menu = $dropdown.children('.dropdown-menu');
+                var $trigger = $dropdown.children('[data-toggle="dropdown"]');
+                if ($menu.length == 0 || $trigger.length == 0) {
+                    return;
+                }
+
+                var estiloOriginal = $menu.attr('style');
+                var $placeholder = $('<span>').hide();
+                $menu.before($placeholder);
+                $dropdown.data('proyectos-menu-portal', $menu);
+                $menu.data('proyectos-menu-placeholder', $placeholder);
+                $menu.data('proyectos-menu-style', estiloOriginal);
+                $menu.appendTo(document.body).css({
+                    display: 'block',
+                    position: 'fixed',
+                    right: 'auto',
+                    zIndex: 1060
+                });
+                $activeMenu = $menu;
+                $activeTrigger = $trigger;
+                posicionarMenu();
+            })
+            .off('hide.bs.dropdown', '.proyectos-listado-scroll .input-group-btn')
+            .on('hide.bs.dropdown', '.proyectos-listado-scroll .input-group-btn', function() {
+                var $dropdown = $(this);
+                var $menu = $dropdown.data('proyectos-menu-portal');
+                if (!$menu || $menu.length == 0) {
+                    return;
+                }
+
+                var $placeholder = $menu.data('proyectos-menu-placeholder');
+                $menu.detach();
+                if ($placeholder && $placeholder.parent().length > 0) {
+                    $placeholder.replaceWith($menu);
+                }
+                var estiloOriginal = $menu.data('proyectos-menu-style');
+                if (typeof estiloOriginal == 'undefined') {
+                    $menu.removeAttr('style');
+                } else {
+                    $menu.attr('style', estiloOriginal);
+                }
+                $menu.removeData('proyectos-menu-placeholder')
+                    .removeData('proyectos-menu-style');
+                $dropdown.removeData('proyectos-menu-portal');
+                if ($activeMenu && $activeMenu[0] == $menu[0]) {
+                    $activeMenu = null;
+                    $activeTrigger = null;
+                }
+            });
+
+        $(window)
+            .off('resize.proyectosListadoDropdown scroll.proyectosListadoDropdown')
+            .on('resize.proyectosListadoDropdown scroll.proyectosListadoDropdown', posicionarMenu);
+        $('.proyectos-listado-scroll')
+            .off('scroll.proyectosListadoDropdown')
+            .on('scroll.proyectosListadoDropdown', posicionarMenu);
+    })();
+
+    (function() {
         var $resumenTables = $('.proyectos-resumen .resumen-table');
 
         $resumenTables.find('thead th').each(function() {
@@ -783,8 +877,8 @@
 
     function enviar_notificacion(id) {
         mensaje = {
-            title: '<i class="fa fa-fw fa-save"></i> Notificar Pedido',
-            mensaje: '<div class="alert alert-warning text-center"><i class="fa fa-fw fa-exclamation-triangle"></i> ¿Está seguro de <b>NOTIFICAR</b> a las fincas sobre este pedido?</div>',
+            title: '<i class="fa fa-fw fa-whatsapp"></i> Notificar Pedido',
+            mensaje: '<div class="alert alert-warning text-center"><i class="fa fa-fw fa-exclamation-triangle"></i> Se preparará un enlace de WhatsApp por cada teléfono de las fincas proveedoras. Tendrá que abrir cada chat y pulsar Enviar. ¿Desea continuar?</div>',
         };
         modal_quest('modal_enviar_notificacion', mensaje['mensaje'], mensaje['title'], true, false,
             '{{ isPC() ? '35%' : '' }}',
@@ -793,8 +887,21 @@
                     _token: '{{ csrf_token() }}',
                     id: id
                 };
-                post_jquery_m('{{ url('proyectos/enviar_notificacion') }}', datos, function() {
+                $.LoadingOverlay('show');
+                $.post('{{ url('proyectos/enviar_notificacion') }}', datos, function(retorno) {
+                    if (!retorno.success) {
+                        alerta(retorno.mensaje);
+                        return;
+                    }
+                    mini_alerta('success', retorno.mensaje, 5000);
                     listar_reporte();
+                    mostrar_notificaciones_whatsapp(retorno.notificaciones);
+                }, 'json').fail(function(retorno) {
+                    console.log(retorno);
+                    alerta_errores(retorno.responseText);
+                    alerta('Ha ocurrido un problema al preparar los enlaces de WhatsApp');
+                }).always(function() {
+                    $.LoadingOverlay('hide');
                 });
             });
     }

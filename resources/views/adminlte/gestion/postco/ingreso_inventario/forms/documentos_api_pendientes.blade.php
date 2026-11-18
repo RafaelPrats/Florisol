@@ -29,6 +29,12 @@
         color: #00a87e;
     }
 
+    .api-pending-bulk-actions {
+        display: flex;
+        justify-content: flex-end;
+        margin-bottom: 8px;
+    }
+
     .api-pending-table-wrap {
         max-height: min(60vh, 520px);
         overflow: auto;
@@ -58,6 +64,10 @@
 
     .api-pending-table .text-center {
         text-align: center;
+    }
+
+    .api-pending-table input[type="checkbox"] {
+        cursor: pointer;
     }
 
     .api-pending-table-empty {
