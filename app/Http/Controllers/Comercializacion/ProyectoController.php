@@ -1844,6 +1844,209 @@ class ProyectoController extends Controller
         ]);
     }
 
+    public function exportar_confirmaciones(Request $request)
+    {
+        $proyecto = Proyecto::find($request->id);
+        if (!$proyecto) {
+            abort(404);
+        }
+
+        $datos = $this->modal_confirmaciones(new Request(['id' => $proyecto->id_proyecto]))->getData();
+        $listado = $datos['listado'];
+        $fincas = $datos['fincas'];
+        $spread = new Spreadsheet();
+        $sheet = $spread->getActiveSheet();
+        $sheet->setTitle('Confirmaciones');
+        $columnas = getColumnasExcel();
+        $ultimaColumna = $columnas[6 + count($fincas)];
+
+        $sheet->mergeCells('A1:' . $ultimaColumna . '1');
+        $sheet->setCellValue('A1', 'CONFIRMACIONES DEL PEDIDO #' . $proyecto->id_proyecto);
+        $sheet->setCellValue('A2', 'Fecha de entrega: ' . $proyecto->fecha);
+
+        $fila = 4;
+        $encabezados = ['N°', 'Planta', 'Variedad', 'Tallos pedido', 'Tallos finca'];
+        foreach ($fincas as $finca) {
+            $encabezados[] = $finca->nombre;
+        }
+        $encabezados[] = 'Confirmados';
+        $encabezados[] = 'Diferencia';
+        foreach ($encabezados as $columna => $encabezado) {
+            $sheet->setCellValue($columnas[$columna] . $fila, $encabezado);
+        }
+
+        $totalesFincas = array_fill(0, count($fincas), 0);
+        $totalPedido = 0;
+        $totalMargen = 0;
+        $totalConfirmados = 0;
+        $totalDiferencia = 0;
+        $fila++;
+        foreach ($listado as $pos => $item) {
+            $confirmacionesPorFinca = [];
+            foreach ($item->confirmaciones as $confirmacion) {
+                $idFinca = $confirmacion->id_finca_proveedor;
+                $confirmacionesPorFinca[$idFinca] = isset($confirmacionesPorFinca[$idFinca])
+                    ? $confirmacionesPorFinca[$idFinca] + $confirmacion->cantidad
+                    : $confirmacion->cantidad;
+            }
+
+            $confirmados = 0;
+            $valores = [
+                $pos + 1,
+                $item->pta_nombre,
+                $item->var_nombre,
+                $item->tallos,
+                $item->tallos_margen,
+            ];
+            foreach ($fincas as $posFinca => $finca) {
+                $valor = isset($confirmacionesPorFinca[$finca->id_finca_proveedor])
+                    ? $confirmacionesPorFinca[$finca->id_finca_proveedor]
+                    : 0;
+                $confirmados += $valor;
+                $totalesFincas[$posFinca] += $valor;
+                $valores[] = $valor;
+            }
+
+            $diferencia = $item->tipo_variedad == 'CONFIRMACION'
+                ? '+' . $confirmados
+                : $confirmados - $item->tallos_margen;
+            $valores[] = $confirmados;
+            $valores[] = $diferencia;
+            foreach ($valores as $columna => $valor) {
+                $sheet->setCellValue($columnas[$columna] . $fila, $valor);
+            }
+
+            $totalPedido += $item->tallos;
+            $totalMargen += $item->tallos_margen;
+            $totalConfirmados += $confirmados;
+            if ($item->tipo_variedad != 'CONFIRMACION') {
+                $totalDiferencia += $diferencia;
+            }
+            $fila++;
+        }
+
+        $sheet->mergeCells('A' . $fila . ':C' . $fila);
+        $sheet->setCellValue('A' . $fila, 'TOTALES');
+        $sheet->setCellValue('D' . $fila, $totalPedido);
+        $sheet->setCellValue('E' . $fila, $totalMargen);
+        foreach ($totalesFincas as $posFinca => $totalFinca) {
+            $sheet->setCellValue($columnas[5 + $posFinca] . $fila, $totalFinca);
+        }
+        $sheet->setCellValue($columnas[5 + count($fincas)] . $fila, $totalConfirmados);
+        $sheet->setCellValue(
+            $columnas[6 + count($fincas)] . $fila,
+            $totalDiferencia > 0 ? '+' . $totalDiferencia : $totalDiferencia
+        );
+
+        $ultimaFila = $fila;
+        $sheet->getStyle('A1:' . $ultimaColumna . '1')->getFont()->setBold(true)->setSize(14);
+        $sheet->getStyle('A4:' . $ultimaColumna . '4')->getFont()->setBold(true);
+        $sheet->getStyle('A4:' . $ultimaColumna . '4')->getFill()
+            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+            ->getStartColor()->setRGB('00A77D');
+        $sheet->getStyle('A' . $ultimaFila . ':' . $ultimaColumna . $ultimaFila)->getFont()->setBold(true);
+        $sheet->getStyle('A4:' . $ultimaColumna . $ultimaFila)->getBorders()->getAllBorders()
+            ->setBorderStyle(\PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN);
+        for ($columna = 0; $columna <= 6 + count($fincas); $columna++) {
+            $sheet->getColumnDimension($columnas[$columna])->setAutoSize(true);
+        }
+
+        $this->descargarSpreadsheet($spread, 'Confirmaciones_pedido_' . $proyecto->id_proyecto . '.xlsx');
+    }
+
+    public function exportar_confirmacion(Request $request)
+    {
+        $confirmacion = ProyectoConfirmacion::find($request->id);
+        if (!$confirmacion) {
+            abort(404);
+        }
+        $proyecto = Proyecto::find($confirmacion->id_proyecto);
+        $finca = FincaProveedor::find($confirmacion->id_finca_proveedor);
+        if (!$proyecto || !$finca) {
+            abort(404);
+        }
+
+        $detalles = DB::table('detalle_proyecto_confirmacion as det')
+            ->join('variedad as v', 'v.id_variedad', '=', 'det.id_variedad')
+            ->join('planta as p', 'p.id_planta', '=', 'v.id_planta')
+            ->select(
+                'p.nombre as planta',
+                'v.nombre as variedad',
+                'det.tallos_pedido',
+                'det.confirmados'
+            )
+            ->where('det.id_proyecto_confirmacion', $confirmacion->id_proyecto_confirmacion)
+            ->orderBy('p.nombre')
+            ->orderBy('v.nombre')
+            ->get();
+
+        $spread = new Spreadsheet();
+        $sheet = $spread->getActiveSheet();
+        $sheet->setTitle('Confirmacion');
+        $sheet->mergeCells('A1:F1');
+        $sheet->setCellValue('A1', 'CONFIRMACION #' . $confirmacion->id_proyecto_confirmacion);
+        $sheet->setCellValue('A2', 'Pedido: #' . $proyecto->id_proyecto);
+        $sheet->setCellValue('C2', 'Finca: ' . $finca->nombre);
+        $sheet->setCellValue('A3', 'Fecha de entrega: ' . $proyecto->fecha);
+        $sheet->setCellValue('C3', 'Estado: ' . $confirmacion->estado);
+
+        $encabezados = ['N°', 'Planta', 'Variedad', 'Tallos pedido', 'Tallos confirmados', 'Diferencia'];
+        foreach ($encabezados as $columna => $encabezado) {
+            $sheet->setCellValueByColumnAndRow($columna + 1, 5, $encabezado);
+        }
+
+        $totalPedido = 0;
+        $totalConfirmados = 0;
+        $fila = 6;
+        foreach ($detalles as $pos => $detalle) {
+            $diferencia = $detalle->confirmados - $detalle->tallos_pedido;
+            $valores = [
+                $pos + 1,
+                $detalle->planta,
+                $detalle->variedad,
+                $detalle->tallos_pedido,
+                $detalle->confirmados,
+                $diferencia,
+            ];
+            foreach ($valores as $columna => $valor) {
+                $sheet->setCellValueByColumnAndRow($columna + 1, $fila, $valor);
+            }
+            $totalPedido += $detalle->tallos_pedido;
+            $totalConfirmados += $detalle->confirmados;
+            $fila++;
+        }
+
+        $sheet->mergeCells('A' . $fila . ':C' . $fila);
+        $sheet->setCellValue('A' . $fila, 'TOTALES');
+        $sheet->setCellValue('D' . $fila, $totalPedido);
+        $sheet->setCellValue('E' . $fila, $totalConfirmados);
+        $sheet->setCellValue('F' . $fila, $totalConfirmados - $totalPedido);
+        $sheet->getStyle('A1:F1')->getFont()->setBold(true)->setSize(14);
+        $sheet->getStyle('A5:F5')->getFont()->setBold(true);
+        $sheet->getStyle('A5:F5')->getFill()
+            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+            ->getStartColor()->setRGB('00A77D');
+        $sheet->getStyle('A' . $fila . ':F' . $fila)->getFont()->setBold(true);
+        $sheet->getStyle('A5:F' . $fila)->getBorders()->getAllBorders()
+            ->setBorderStyle(\PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN);
+        foreach (['A', 'B', 'C', 'D', 'E', 'F'] as $columna) {
+            $sheet->getColumnDimension($columna)->setAutoSize(true);
+        }
+
+        $this->descargarSpreadsheet(
+            $spread,
+            'Confirmacion_' . $confirmacion->id_proyecto_confirmacion . '_pedido_' . $proyecto->id_proyecto . '.xlsx'
+        );
+    }
+
+    private function descargarSpreadsheet($spread, $fileName)
+    {
+        $writer = new Xlsx($spread);
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="' . urlencode($fileName) . '"');
+        $writer->save('php://output');
+    }
+
     public function confirmar_finca(Request $request)
     {
         try {
@@ -2007,69 +2210,58 @@ class ProyectoController extends Controller
     public function excel_orden_compra($spread, $request)
     {
         $orden_compra = OrdenCompra::find($request->id);
-        $proveedores = DB::table('proveedor_detalle_orden_compra as pd')
-            ->join('configuracion_empresa as p', 'p.id_configuracion_empresa', '=', 'pd.id_proveedor')
-            ->join('detalle_orden_compra as d', 'd.id_detalle_orden_compra', '=', 'pd.id_detalle_orden_compra')
-            ->select('pd.id_proveedor', 'p.nombre')->distinct()
-            ->where('d.id_orden_compra', $orden_compra->id_orden_compra)
+        $proyecto = $orden_compra->proyecto;
+        $detalles = $orden_compra->detalles()
+            ->with(['variedad.planta', 'proveedores.proveedor'])
             ->get();
-
         $columnas = getColumnasExcel();
-        foreach ($proveedores as $pos => $prov) {
-            $listado = DB::table('proveedor_detalle_orden_compra as pdet')
-                ->join('detalle_orden_compra as det', 'det.id_detalle_orden_compra', '=', 'pdet.id_detalle_orden_compra')
-                ->join('variedad as v', 'v.id_variedad', '=', 'det.id_variedad')
-                ->join('planta as p', 'p.id_planta', '=', 'v.id_planta')
-                ->select(
-                    'det.id_variedad',
-                    'v.nombre as var_nombre',
-                    'v.id_planta',
-                    'p.nombre as pta_nombre',
-                    DB::raw('sum(pdet.cantidad) as cantidad'),
-                )
-                ->where('det.id_orden_compra', $orden_compra->id_orden_compra)
-                ->where('pdet.id_proveedor', $prov->id_proveedor)
-                ->groupBy(
-                    'det.id_variedad',
-                    'v.nombre',
-                    'v.id_planta',
-                    'p.nombre'
-                )
-                ->orderBy('p.nombre')
-                ->orderBy('v.nombre')
-                ->get();
+        $ultimaColumna = $columnas[4];
+        $sheet = $spread->getActiveSheet();
+        $sheet->setTitle('Orden de Compra');
+        $sheet->mergeCells('A1:' . $ultimaColumna . '1');
+        $sheet->setCellValue('A1', 'ORDEN DE COMPRA #' . $orden_compra->id_orden_compra);
+        $sheet->setCellValue('A2', 'Pedido: #' . $proyecto->id_proyecto);
+        $sheet->setCellValue('C2', 'Fecha: ' . $proyecto->fecha);
+        $sheet->setCellValue('E2', 'Cliente: ' . $proyecto->cliente->detalle()->nombre);
 
-            if ($pos == 0) {
-                $sheet = $spread->getActiveSheet()->setTitle($prov->nombre);
-            } else {
-                $sheet = $spread->createSheet()->setTitle($prov->nombre);
+        $encabezados = ['Planta', 'Variedad', 'Tallos', 'Comprar', 'Proveedor'];
+        $filaEncabezado = 4;
+        foreach ($encabezados as $columna => $encabezado) {
+            $sheet->setCellValue($columnas[$columna] . $filaEncabezado, $encabezado);
+        }
+
+        $fila = $filaEncabezado + 1;
+        foreach ($detalles as $detalle) {
+            $sheet->setCellValue($columnas[0] . $fila, $detalle->variedad->planta->nombre);
+            $sheet->setCellValue($columnas[1] . $fila, $detalle->variedad->nombre);
+            $sheet->setCellValue($columnas[2] . $fila, $detalle->tallos);
+            $cantidades = [];
+            $nombresProveedores = [];
+            foreach ($detalle->proveedores as $asignacion) {
+                $nombreProveedor = $asignacion->proveedor
+                    ? $asignacion->proveedor->nombre
+                    : 'Proveedor #' . $asignacion->id_proveedor;
+                $cantidades[] = $asignacion->cantidad;
+                $nombresProveedores[] = $nombreProveedor;
             }
+            $sheet->setCellValue($columnas[3] . $fila, implode("\n", $cantidades));
+            $sheet->setCellValue($columnas[4] . $fila, implode("\n", $nombresProveedores));
+            $sheet->getStyle('D' . $fila . ':E' . $fila)->getAlignment()->setWrapText(true);
+            $fila++;
+        }
 
-            $row = 1;
-            $col = 0;
-            setValueToCeldaExcel($sheet, $columnas[$col] . $row, 'PLANTA');
-            $col++;
-            setValueToCeldaExcel($sheet, $columnas[$col] . $row, 'VARIEDAD');
-            $col++;
-            setValueToCeldaExcel($sheet, $columnas[$col] . $row, 'TALLOS');
-            setBgToCeldaExcel($sheet, $columnas[0] . $row . ':' . $columnas[$col] . $row, '00b388');
-            setColorTextToCeldaExcel($sheet, $columnas[0] . $row . ':' . $columnas[$col] . $row, 'ffffff');
-
-            foreach ($listado as $item) {
-                $row++;
-                $col = 0;
-                setValueToCeldaExcel($sheet, $columnas[$col] . $row, $item->pta_nombre);
-                $col++;
-                setValueToCeldaExcel($sheet, $columnas[$col] . $row, $item->var_nombre);
-                $col++;
-                setValueToCeldaExcel($sheet, $columnas[$col] . $row, $item->cantidad);
-            }
-
-            setTextCenterToCeldaExcel($sheet, 'A1:' . $columnas[$col] . $row);
-            setBorderToCeldaExcel($sheet, 'A1:' . $columnas[$col] . $row);
-
-            for ($i = 0; $i <= $col; $i++)
-                $sheet->getColumnDimension($columnas[$i])->setAutoSize(true);
+        $sheet->getStyle('A1:' . $ultimaColumna . '1')->getFont()->setBold(true)->setSize(14);
+        $sheet->getStyle('A' . $filaEncabezado . ':' . $ultimaColumna . $filaEncabezado)->getFont()->setBold(true);
+        $sheet->getStyle('A' . $filaEncabezado . ':' . $ultimaColumna . $filaEncabezado)->getFill()
+            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+            ->getStartColor()->setRGB('00B388');
+        $sheet->getStyle('A' . $filaEncabezado . ':' . $ultimaColumna . $filaEncabezado)
+            ->getFont()->getColor()->setRGB('FFFFFF');
+        $ultimaFila = max($filaEncabezado, $fila - 1);
+        $sheet->getStyle('A' . $filaEncabezado . ':' . $ultimaColumna . $ultimaFila)->getBorders()->getAllBorders()
+            ->setBorderStyle(\PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN);
+        for ($columna = 0; $columna < 5; $columna++) {
+            $sheet->getColumnDimension($columnas[$columna])->setAutoSize(true);
         }
     }
 }

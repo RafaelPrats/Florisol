@@ -1,6 +1,7 @@
 <legend class="text-center" style="margin-bottom: 5px; font-size: 1.3em">
     Confirmaciones del pedido <b>#{{ $proyecto->id_proyecto }}</b>
-    <button type="button" class="btn btn-xs btn-yura_default">
+    <button type="button" class="btn btn-xs btn-yura_default"
+        onclick="exportar_confirmaciones('{{ $proyecto->id_proyecto }}')">
         <i class="fa fa-fw fa-file-excel-o"></i> Exportar
     </button>
 </legend>
@@ -146,7 +147,9 @@
                             CONFIRMADO
                         </small>
                         <br>
-                        <button type="button" class="btn btn-xs btn-yura_default" style="font-size: 1.3em">
+                        <button type="button" class="btn btn-xs btn-yura_default" style="font-size: 1.3em"
+                            title="Exportar confirmación"
+                            onclick="exportar_confirmacion('{{ $fincas[$pos_f]->confirmacion->id_proyecto_confirmacion }}')">
                             <i class="fa fa-fw fa-file-excel-o"></i>
                             #{{ $fincas[$pos_f]->confirmacion->id_proyecto_confirmacion }}
                         </button>
@@ -155,7 +158,9 @@
                             RECIBIDO
                         </small>
                         <br>
-                        <button type="button" class="btn btn-xs btn-yura_default" style="font-size: 1.3em">
+                        <button type="button" class="btn btn-xs btn-yura_default" style="font-size: 1.3em"
+                            title="Exportar confirmación"
+                            onclick="exportar_confirmacion('{{ $fincas[$pos_f]->confirmacion->id_proyecto_confirmacion }}')">
                             <i class="fa fa-fw fa-file-excel-o"></i>
                             #{{ $fincas[$pos_f]->confirmacion->id_proyecto_confirmacion }}
                         </button>
@@ -184,6 +189,14 @@
 </div>
 
 <script>
+    function exportar_confirmaciones(id) {
+        window.open('{{ url('proyectos/exportar_confirmaciones') }}?id=' + encodeURIComponent(id), '_blank');
+    }
+
+    function exportar_confirmacion(id) {
+        window.open('{{ url('proyectos/exportar_confirmacion') }}?id=' + encodeURIComponent(id), '_blank');
+    }
+
     function confirmar_finca(finca, proy) {
         mensaje = {
             title: '<i class="fa fa-fw fa-save"></i> Confirmar Pedido de Flor',

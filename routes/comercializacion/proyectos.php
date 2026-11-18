@@ -17,6 +17,8 @@ Route::post('proyectos/delete_pedido', 'Comercializacion\ProyectoController@dele
 Route::get('proyectos/descargar_despachos', 'Comercializacion\ProyectoController@descargar_despachos');
 Route::post('proyectos/enviar_notificacion', 'Comercializacion\ProyectoController@enviar_notificacion');
 Route::get('proyectos/modal_confirmaciones', 'Comercializacion\ProyectoController@modal_confirmaciones');
+Route::get('proyectos/exportar_confirmaciones', 'Comercializacion\ProyectoController@exportar_confirmaciones');
+Route::get('proyectos/exportar_confirmacion', 'Comercializacion\ProyectoController@exportar_confirmacion');
 Route::post('proyectos/confirmar_finca', 'Comercializacion\ProyectoController@confirmar_finca');
 Route::post('proyectos/store_orden_compra', 'Comercializacion\ProyectoController@store_orden_compra');
 Route::get('proyectos/modal_orden_compra', 'Comercializacion\ProyectoController@modal_orden_compra');
