@@ -50,6 +50,9 @@
                 $tallos_proy = 0;
                 $monto_proy = 0;
                 $cajas_proy = 0;
+                $ramos_despachados = isset($ramos_despachados_por_proyecto[$proyecto->id_proyecto])
+                    ? $ramos_despachados_por_proyecto[$proyecto->id_proyecto]
+                    : 0;
                 foreach ($cajas as $c) {
                     $cajas_proy += $c->cantidad;
                     foreach ($c->detalles as $d) {
@@ -59,6 +62,9 @@
                         $monto_proy += $d->precio * $d->ramos_x_caja * $c->cantidad;
                     }
                 }
+                $porcentaje_despachado = $ramos_proy > 0
+                    ? min(100, round(($ramos_despachados / $ramos_proy) * 100))
+                    : 0;
             @endphp
             @foreach ($cajas as $pos_c => $caja)
                 @php
@@ -234,6 +240,21 @@
                                             </li>
                                         @endif
                                     </ul>
+                                </div>
+                                <div class="progress-group" style="margin: 6px 0 0; min-width: 90px"
+                                    title="Ramos despachados del pedido">
+                                    <span class="progress-text">
+                                        <small>{{ number_format($ramos_despachados) }} / {{ number_format($ramos_proy) }}</small>
+                                    </span>
+                                    <span class="progress-number">
+                                        <small><b>{{ $porcentaje_despachado }}%</b></small>
+                                    </span>
+                                    <div class="progress progress-sm" style="margin-bottom: 0">
+                                        <div class="progress-bar progress-bar-green progress-bar-striped" role="progressbar"
+                                            aria-valuenow="{{ $porcentaje_despachado }}" aria-valuemin="0"
+                                            aria-valuemax="100" style="width: {{ $porcentaje_despachado }}%">
+                                        </div>
+                                    </div>
                                 </div>
                             </th>
                         @endif

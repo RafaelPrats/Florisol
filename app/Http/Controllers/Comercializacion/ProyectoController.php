@@ -69,8 +69,46 @@ class ProyectoController extends Controller
         $listado = $listado->orderBy('packing')
             ->orderBy('fecha')
             ->get();
+        $ids_proyectos = [];
+        foreach ($listado as $proyecto) {
+            $ids_proyectos[] = $proyecto->id_proyecto;
+        }
+
+        $ramos_despachados_por_proyecto = [];
+        if (count($ids_proyectos) > 0) {
+            $detalles_despachados = DB::table('detalle_caja_proyecto as dc')
+                ->join('caja_proyecto as cp', 'cp.id_caja_proyecto', '=', 'dc.id_caja_proyecto')
+                ->leftJoin('salidas_recepcion as sr', function ($join) {
+                    $join->on('sr.id_detalle_caja_proyecto', '=', 'dc.id_detalle_caja_proyecto')
+                        ->whereNull('sr.id_ot_nacional')
+                        ->whereNotNull('sr.orden_flor_solida')
+                        ->where('sr.cantidad', '>', 0);
+                })
+                ->whereIn('cp.id_proyecto', $ids_proyectos)
+                ->select(
+                    'cp.id_proyecto',
+                    'dc.despachados',
+                    'dc.tallos_x_ramo',
+                    DB::raw('SUM(COALESCE(sr.cantidad, 0)) as tallos_despachados_directos')
+                )
+                ->groupBy('cp.id_proyecto', 'dc.id_detalle_caja_proyecto', 'dc.despachados', 'dc.tallos_x_ramo')
+                ->get();
+
+            foreach ($detalles_despachados as $detalle) {
+                if (!isset($ramos_despachados_por_proyecto[$detalle->id_proyecto])) {
+                    $ramos_despachados_por_proyecto[$detalle->id_proyecto] = 0;
+                }
+                $ramos_directos = $detalle->tallos_x_ramo > 0
+                    ? $detalle->tallos_despachados_directos / $detalle->tallos_x_ramo
+                    : 0;
+                $ramos_despachados_por_proyecto[$detalle->id_proyecto] +=
+                    (int) $detalle->despachados + $ramos_directos;
+            }
+        }
+
         return view('adminlte.gestion.comercializacion.proyectos.partials.listado', [
             'proyectos' => $listado,
+            'ramos_despachados_por_proyecto' => $ramos_despachados_por_proyecto,
         ]);
     }
 
