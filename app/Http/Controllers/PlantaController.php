@@ -597,6 +597,7 @@ class PlantaController extends Controller
                 $model->color = $request->color;
                 $model->id_planta = $request->id_planta;
                 $model->tallos_x_malla = $request->tallos_x_malla;
+                $model->tallos_x_ramo_estandar = $request->tallos_x_ramo_estandar;
                 $model->compra_flor = $request->compra_flor;
                 $model->receta = $request->receta;
                 $model->codigo_latin = $request->codigo_latin;

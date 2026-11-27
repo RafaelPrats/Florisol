@@ -434,11 +434,14 @@
             if (!fallos) {
                 texto = liquidar ? '<b>GRABAR Y DESPACHAR la flor solida</b> del ' : '<b>GRABAR</b> el ';
                 clase = liquidar ? 'warning' : 'info';
+                detalleDespacho = liquidar
+                    ? '<p>Se despacharán los ramos completos que alcance el inventario elegible. El pedido se guardará aunque falte flor; la cantidad no despachada quedará pendiente.</p>'
+                    : '';
                 mensaje = {
                     title: '<i class="fa fa-fw fa-save"></i> Mensaje de confirmacion',
                     mensaje: '<div class="alert alert-' + clase +
                         ' text-center" style="font-size: 1.3em" id="div_mensaje_confirmacion"><h3><i class="fa fa-fw fa-exclamation-triangle"></i> ¿Está seguro de ' +
-                        texto + ' pedido?</h3></div>',
+                        texto + ' pedido?</h3>' + detalleDespacho + '</div>',
                 };
                 BootstrapDialog.show({
                     title: mensaje['title'],

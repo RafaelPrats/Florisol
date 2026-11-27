@@ -162,6 +162,7 @@
             _token: '{{ csrf_token() }}',
             receta: $('#form_combos_receta_' + num_combo).val(),
             cliente: $('#form_cliente').val(),
+            usar_especificaciones: typeof usar_especificaciones == 'undefined' ? 1 : usar_especificaciones,
         }
         if (datos['receta'] != '') {
             $.LoadingOverlay('show');
@@ -217,7 +218,10 @@
                         'id="form_combos_precio_' + num_combo + '">');
 
                     if (retorno.tallos_x_ramo != null) {
-                        $('#form_combos_tallos_x_ramos_' + num_combo).prop('readonly', true);
+                        $('#form_combos_tallos_x_ramos_' + num_combo).prop(
+                            'readonly',
+                            retorno.tallos_x_ramo_estandar == null
+                        );
                     }
                 }
                 $('#form_combos_inventario_' + num_combo).val(retorno.inventario);

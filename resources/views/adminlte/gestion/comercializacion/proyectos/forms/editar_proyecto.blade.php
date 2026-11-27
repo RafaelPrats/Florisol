@@ -143,7 +143,8 @@
                             @endif
                             <td class="text-center" style="border-color: #9d9d9d">
                                 <select id="ped_receta_{{ $pos_c + 1 }}_{{ $pos_d }}"
-                                    class="select_variedades" style="width: 100%; color: black; height: 26px;">
+                                    class="select_variedades" style="width: 100%; color: black; height: 26px;"
+                                    onchange="actualizar_tallos_x_ramo_edicion({{ $pos_c + 1 }}, {{ $pos_d }})">
                                     @foreach ($variedades as $rec)
                                         <option value="{{ $rec->id_variedad }}"
                                             {{ $rec->id_variedad == $detalle->id_variedad ? 'selected' : '' }}>
@@ -335,6 +336,32 @@
         }).always(function() {
             $.LoadingOverlay('hide');
         })
+    }
+
+    function actualizar_tallos_x_ramo_edicion(pos_caja, pos_detalle) {
+        var $variedad = $('#ped_receta_' + pos_caja + '_' + pos_detalle);
+        var idVariedad = $variedad.val();
+        var datos = {
+            _token: '{{ csrf_token() }}',
+            cliente: $('#form_cliente').val(),
+            receta: idVariedad,
+            usar_especificaciones: 1,
+        };
+        $.post('{{ url('proyectos/form_combos_seleccionar_receta') }}', datos, function(retorno) {
+            if ($variedad.val() != idVariedad) {
+                return;
+            }
+            var tallosXRamo = retorno.tallos_x_ramo;
+            if (retorno.especificaciones.length > 0) {
+                tallosXRamo = retorno.especificaciones[0].tallos_x_ramo;
+            }
+            $('#ped_tallos_x_ramos_' + pos_caja + '_' + pos_detalle)
+                .val(tallosXRamo == null ? '' : tallosXRamo)
+                .trigger('change');
+        }, 'json').fail(function(retorno) {
+            console.log(retorno);
+            alerta_errores(retorno.responseText);
+        });
     }
 
     function delete_contenido_pedido(form_cant) {

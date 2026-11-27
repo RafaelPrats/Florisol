@@ -129,10 +129,23 @@ class ProyectoController extends Controller
         if ($request->usar_especificaciones) {
             $variedades = DB::table('especificaciones as e')
                 ->join('variedad as v', 'v.id_variedad', '=', 'e.id_variedad')
-                ->select('v.nombre', 'e.id_variedad')->distinct()
+                ->select('v.nombre', 'v.id_variedad', 'v.tallos_x_ramo_estandar')->distinct()
                 ->where('e.id_cliente', $request->cliente)
                 ->orderBy('v.nombre')
                 ->get();
+            if (count($variedades) > 0) {
+                $idsEspecificados = $variedades->pluck('id_variedad')->all();
+                $variedadesSinEspecificacion = Variedad::where('estado', 1)
+                    ->where('id_empresa', $finca)
+                    ->whereNotIn('id_variedad', $idsEspecificados)
+                    ->whereNotNull('tallos_x_ramo_estandar')
+                    ->where('tallos_x_ramo_estandar', '>', 0)
+                    ->orderBy('nombre')
+                    ->get();
+                $variedades = $variedades->merge($variedadesSinEspecificacion)
+                    ->sortBy('nombre')
+                    ->values();
+            }
         }
         if (count($variedades) == 0 || !$request->usar_especificaciones) {
             $variedades = Variedad::where('estado', 1)
@@ -187,10 +200,16 @@ class ProyectoController extends Controller
 
     public function form_combos_seleccionar_receta(Request $request)
     {
-        $especificaciones = DB::table('especificaciones')
-            ->where('id_cliente', $request->cliente)
-            ->where('id_variedad', $request->receta)
-            ->get();
+        $usarEspecificaciones = filter_var(
+            $request->input('usar_especificaciones', true),
+            FILTER_VALIDATE_BOOLEAN
+        );
+        $especificaciones = $usarEspecificaciones
+            ? DB::table('especificaciones')
+                ->where('id_cliente', $request->cliente)
+                ->where('id_variedad', $request->receta)
+                ->get()
+            : collect();
         $options_tipo_caja = '';
         $options_ramos_x_caja = '';
         $options_tallos_x_ramo = '';
@@ -206,11 +225,18 @@ class ProyectoController extends Controller
             if ($pos == 0)
                 $tipo_caja = $esp->tipo_caja;
         }
-        $tallos_x_ramo = DB::table('detalle_receta')
+        $tallos_x_ramo_receta = DB::table('detalle_receta')
             ->select(DB::raw('sum(unidades) as cantidad'))
             ->where('id_variedad', $request->receta)
             ->where('defecto', 1)
             ->get()[0]->cantidad;
+        $variedad = Variedad::find($request->receta);
+        $tallos_x_ramo_estandar = $variedad && (int) $variedad->tallos_x_ramo_estandar > 0
+            ? (int) $variedad->tallos_x_ramo_estandar
+            : null;
+        $tallos_x_ramo = $tallos_x_ramo_estandar !== null
+            ? $tallos_x_ramo_estandar
+            : ($tallos_x_ramo_receta > 0 ? $tallos_x_ramo_receta : null);
         $cliente = Cliente::find($request->cliente);
         $inventario = getTotalInventarioByVariedadSegmento($request->receta, $cliente->detalle()->segmento);
         return [
@@ -222,6 +248,7 @@ class ProyectoController extends Controller
             'options_longitud' => $options_longitud,
             'options_precio' => $options_precio,
             'tallos_x_ramo' => $tallos_x_ramo,
+            'tallos_x_ramo_estandar' => $tallos_x_ramo_estandar,
             'inventario' => $inventario,
         ];
     }
@@ -249,6 +276,7 @@ class ProyectoController extends Controller
 
     public function store_proyecto(Request $request)
     {
+        $faltantesDespacho = [];
         try {
             DB::beginTransaction();
             $finca = getFincaActiva();
@@ -341,6 +369,13 @@ class ProyectoController extends Controller
                                     'mensaje' => $return['mensaje'],
                                 ];
                             }
+                            if ($return['tallos_pendientes'] > 0) {
+                                $faltantesDespacho[] = [
+                                    'variedad' => $variedad->nombre,
+                                    'tallos' => $return['tallos_pendientes'],
+                                    'ramos' => $return['ramos_pendientes'],
+                                ];
+                            }
                         } else {
                             DB::rollBack();
                             $success = false;
@@ -395,6 +430,15 @@ class ProyectoController extends Controller
                     $model_renovar->renovacion = $renovacion['intervalo'];
                     $model_renovar->save();
                 }
+            }
+            if (count($faltantesDespacho) > 0) {
+                $msg .= '<br><br><b>Despacho parcial:</b> el pedido se guardó, pero quedaron cantidades pendientes de inventario:<ul>';
+                foreach ($faltantesDespacho as $faltante) {
+                    $msg .= '<li>' . e($faltante['variedad']) . ': ' .
+                        number_format($faltante['ramos']) . ' ramo(s) (' .
+                        number_format($faltante['tallos']) . ' tallos) pendientes.</li>';
+                }
+                $msg .= '</ul>';
             }
             /*jobStoreProyecto::dispatch(
             $request->all(),
@@ -476,6 +520,15 @@ class ProyectoController extends Controller
         $segmento = Segmento::where('nombre', $proyecto->segmento)->first();
         $bodega = $segmento != '' ? $segmento->bodega : '';
         $caja_proyecto = $det_caja->caja_proyecto;
+        $ramosSolicitados = (int) $caja_proyecto->cantidad * (int) $det_caja->ramos_x_caja;
+        $tallosPorRamo = (int) $det_caja->tallos_x_ramo;
+        if ($ramosSolicitados < 0 || $tallosPorRamo <= 0) {
+            return [
+                'success' => false,
+                'mensaje' => 'No se pudo despachar la flor: la cantidad de ramos o tallos por ramo no es válida.',
+            ];
+        }
+
         $last_orden = DB::table('salidas_recepcion as s')
             ->join('inventario_recepcion as i', 'i.id_inventario_recepcion', '=', 's.id_inventario_recepcion')
             ->select(DB::raw('max(s.orden_flor_solida) as orden'))
@@ -483,86 +536,87 @@ class ProyectoController extends Controller
             ->get()[0]->orden;
         $last_orden++;
 
-        $query = DB::table('inventario_recepcion as i')
-            ->select('i.*')->distinct()
-            ->where('i.disponibles', '>', 0)
-            ->where('i.id_variedad', $variedad->id_variedad)
-            ->where('i.id_empresa', $finca)
-            ->where('i.bodega', $bodega)
+        $inventarios = InventarioRecepcion::where('disponibles', '>', 0)
+            ->where('id_variedad', $variedad->id_variedad)
+            ->where('id_empresa', $finca)
+            ->where('bodega', $bodega)
+            ->orderBy('fecha')
+            ->orderBy('id_inventario_recepcion')
+            ->lockForUpdate()
             ->get();
-        $inventarios = [];
-        $total_inventario = 0;
-        foreach ($query as $q) {
-            $fecha_desde = $q->fecha;
-            $fecha_hasta = opDiasFecha('+', $variedad->dias_rotacion_recepcion, $q->fecha);
+        $inventariosElegibles = [];
+        $totalInventario = 0;
+        foreach ($inventarios as $inventario) {
+            $fecha_desde = $inventario->fecha;
+            $fecha_hasta = opDiasFecha('+', $variedad->dias_rotacion_recepcion, $inventario->fecha);
             if ($proyecto->fecha >= $fecha_desde && $proyecto->fecha <= $fecha_hasta) {
-                $inventarios[] = InventarioRecepcion::find($q->id_inventario_recepcion);
-                $total_inventario += $q->disponibles;
+                $inventariosElegibles[] = $inventario;
+                $totalInventario += (int) $inventario->disponibles;
             }
         }
 
-        $sacar = $caja_proyecto->cantidad * $det_caja->ramos_x_caja * $det_caja->tallos_x_ramo;
-        if ($sacar <= $total_inventario) {
-            foreach ($inventarios as $inv) {
-                if ($sacar > 0) {
-                    $usados = 0;
-                    $disponible = $inv->disponibles;
-                    if ($sacar >= $disponible) {
-                        $sacar = $sacar - $disponible;
-                        $usados = $disponible;
-                        $disponible = 0;
-                    } else {
-                        $disponible = $disponible - $sacar;
-                        $usados = $sacar;
-                        $sacar = 0;
-                    }
+        $tallosSolicitados = $ramosSolicitados * $tallosPorRamo;
+        $ramosDespachados = min($ramosSolicitados, (int) floor($totalInventario / $tallosPorRamo));
+        $tallosADespachar = $ramosDespachados * $tallosPorRamo;
+        $tallosRestantes = $tallosADespachar;
 
-                    if ($usados > 0) {
-                        $inv->disponibles -= $usados;
-                        $inv->save();
-
-                        $new_salida = new SalidasRecepcion();
-                        $new_salida->id_inventario_recepcion = $inv->id_inventario_recepcion;
-                        $new_salida->id_detalle_caja_proyecto = $det_caja->id_detalle_caja_proyecto;
-                        $new_salida->id_variedad = $det_caja->id_variedad;
-                        $new_salida->fecha = hoy();
-                        $new_salida->cantidad = $usados;
-                        $new_salida->basura = 0;
-                        $new_salida->orden_flor_solida = $last_orden;
-                        $new_salida->save();
-
-                        $registro = new RegistroMovimientos();
-                        $registro->id_variedad = $det_caja->id_variedad;
-                        $registro->id_empresa = $finca;
-                        $registro->bodega = $bodega;
-                        $registro->fecha = hoy();
-                        $registro->tipo = 'S';
-                        $registro->concepto = 'FLOR_SOLIDA';
-                        $registro->numero = $last_orden;
-                        $registro->cantidad = $usados;
-                        $registro->id_usuario = session('id_usuario');
-                        $registro->descripcion = 'Despacho a traves del boton GRABAR Y DESPACHAR del formulario de pedidos';
-                        // campos de relacion
-                        $registro->id_inventario_recepcion = $inv->id_inventario_recepcion;
-                        $registro->id_detalle_caja_proyecto = $det_caja->id_detalle_caja_proyecto;
-                        $registro->save();
-                    }
-                }
+        foreach ($inventariosElegibles as $inventario) {
+            if ($tallosRestantes <= 0) {
+                break;
             }
 
-            $det_caja->armados += $det_caja->ramos_x_caja * $caja_proyecto->cantidad;
-            $det_caja->save();
+            $usados = min((int) $inventario->disponibles, $tallosRestantes);
+            if ($usados <= 0) {
+                continue;
+            }
 
-            return [
-                'success' => true,
-                'mensaje' => 'OK'
-            ];
-        } else {
-            return [
-                'success' => false,
-                'mensaje' => 'No hay flor disponible en el inventario'
-            ];
+            $inventario->disponibles -= $usados;
+            $inventario->save();
+
+            $salida = new SalidasRecepcion();
+            $salida->id_inventario_recepcion = $inventario->id_inventario_recepcion;
+            $salida->id_detalle_caja_proyecto = $det_caja->id_detalle_caja_proyecto;
+            $salida->id_variedad = $det_caja->id_variedad;
+            $salida->fecha = hoy();
+            $salida->cantidad = $usados;
+            $salida->basura = 0;
+            $salida->orden_flor_solida = $last_orden;
+            $salida->save();
+
+            $registro = new RegistroMovimientos();
+            $registro->id_variedad = $det_caja->id_variedad;
+            $registro->id_empresa = $finca;
+            $registro->bodega = $bodega;
+            $registro->fecha = hoy();
+            $registro->tipo = 'S';
+            $registro->concepto = 'FLOR_SOLIDA';
+            $registro->numero = $last_orden;
+            $registro->cantidad = $usados;
+            $registro->id_usuario = session('id_usuario');
+            $registro->descripcion = 'Despacho a traves del boton GRABAR Y DESPACHAR del formulario de pedidos. ' .
+                'Pedido #' . $proyecto->id_proyecto . '; salida de ' . number_format($usados) . ' tallos.' .
+                ($tallosADespachar < $tallosSolicitados
+                    ? ' Despacho parcial del detalle: se solicitaron ' .
+                    number_format($tallosSolicitados) . ' tallos.'
+                    : '');
+            $registro->id_inventario_recepcion = $inventario->id_inventario_recepcion;
+            $registro->id_detalle_caja_proyecto = $det_caja->id_detalle_caja_proyecto;
+            $registro->save();
+
+            $tallosRestantes -= $usados;
         }
+
+        $det_caja->armados = (int) $det_caja->armados + $ramosDespachados;
+        $det_caja->save();
+
+        return [
+            'success' => true,
+            'mensaje' => 'OK',
+            'tallos_solicitados' => $tallosSolicitados,
+            'tallos_despachados' => $tallosADespachar,
+            'tallos_pendientes' => $tallosSolicitados - $tallosADespachar,
+            'ramos_pendientes' => $ramosSolicitados - $ramosDespachados,
+        ];
     }
 
     public function editar_proyecto(Request $request)
